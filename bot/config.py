@@ -43,6 +43,7 @@ class Config:
     daily_loss_circuit_pct: float
     max_total_risk_pct: float
     max_notional_pct: float
+    max_cost_pct_of_risk: float  # cap: round-trip cost <= this % of the risk budget
     signal_cooldown_minutes: int
     min_notional_usd: float
     enable_shorts: bool
@@ -57,6 +58,8 @@ class Config:
     trend_vol_mult: float       # entry needs volume >= mult * vol SMA
     vol_sma_period: int
     trend_entry_window: int     # bars after a cross during which entry stays valid
+    swing_lookback: int         # stop anchored to min/max of the last N bars
+    time_stop_hours: float      # exit if not at TP before this, as R decays
 
     # mean-reversion strategy
     rsi_period: int
@@ -70,9 +73,10 @@ class Config:
     bb_period: int
     bb_std: float
 
-    # backtest fill model
-    bt_slippage_bps: float
-    bt_fee_bps: float
+    # execution cost model (bps of notional, per side)
+    slippage_bps: float
+    fee_bps_crypto: float       # Alpaca crypto commission ~25bps
+    fee_bps_stock: float        # commission-free equities
 
     # AI gate
     ai_provider: str            # "heuristic" | "openai"
@@ -106,7 +110,7 @@ def load_config(env_path: str = ".env") -> Config:
         data_url=_get("APCA_API_DATA_URL", "https://data.alpaca.markets"),
 
         asset_class=_get("ASSET_CLASS", "crypto"),
-        bar_timeframe_minutes=int(_get("BAR_TIMEFRAME_MINUTES", "5")),
+        bar_timeframe_minutes=int(_get("BAR_TIMEFRAME_MINUTES", "60")),
         warmup_bars=int(_get("WARMUP_BARS", "200")),
 
         signal_poll_seconds=int(_get("SIGNAL_POLL_SECONDS", "60")),
@@ -116,11 +120,16 @@ def load_config(env_path: str = ".env") -> Config:
         universe_review_cooldown_minutes=int(_get("UNIVERSE_REVIEW_COOLDOWN_MINUTES", "60")),
         swap_cooldown_minutes=int(_get("SWAP_COOLDOWN_MINUTES", "120")),
 
-        universe_start=tuple(s.strip() for s in _get("UNIVERSE_START", "BTC/USD,ETH/USD").split(",") if s.strip()),
+        universe_start=tuple(s.strip() for s in _get(
+            "UNIVERSE_START",
+            "BTC/USD,ETH/USD" if _get("ASSET_CLASS", "crypto") == "crypto" else "SPY,QQQ,AAPL,MSFT",
+        ).split(",") if s.strip()),
         universe_max=int(_get("UNIVERSE_MAX", "5")),
         candidates=tuple(s.strip() for s in _get(
             "UNIVERSE_CANDIDATES",
-            "SOL/USD,LTC/USD,LINK/USD,DOGE/USD,AVAX/USD,AAVE/USD,UNI/USD,XRP/USD",
+            "SOL/USD,LTC/USD,LINK/USD,DOGE/USD,AVAX/USD,AAVE/USD,UNI/USD,XRP/USD"
+            if _get("ASSET_CLASS", "crypto") == "crypto"
+            else "NVDA,AMD,JPM,WMT",
         ).split(",") if s.strip()),
 
         confirm_bars=int(_get("CONFIRM_BARS", "2")),
@@ -129,6 +138,7 @@ def load_config(env_path: str = ".env") -> Config:
         daily_loss_circuit_pct=float(_get("DAILY_LOSS_CIRCUIT_PCT", "3.0")),
         max_total_risk_pct=float(_get("MAX_TOTAL_RISK_PCT", "3.0")),
         max_notional_pct=float(_get("MAX_NOTIONAL_PCT", "95.0")),
+        max_cost_pct_of_risk=float(_get("MAX_COST_PCT_OF_RISK", "10.0")),
         signal_cooldown_minutes=int(_get("SIGNAL_COOLDOWN_MINUTES", "30")),
         min_notional_usd=float(_get("MIN_NOTIONAL_USD", "10")),
         enable_shorts=_get("ENABLE_SHORTS", "false").lower() == "true",
@@ -136,12 +146,14 @@ def load_config(env_path: str = ".env") -> Config:
         trend_fast=int(_get("TREND_FAST_MA", "10")),
         trend_slow=int(_get("TREND_SLOW_MA", "50")),
         adx_period=int(_get("ADX_PERIOD", "14")),
-        adx_trend_min=float(_get("ADX_TREND_MIN", "20")),
+        adx_trend_min=float(_get("ADX_TREND_MIN", "25")),
         trend_stop_atr_mult=float(_get("TREND_STOP_ATR_MULT", "1.5")),
-        trend_tp_r=float(_get("TREND_TP_R", "2.0")),
-        trend_vol_mult=float(_get("TREND_VOL_MULT", "1.2")),
+        trend_tp_r=float(_get("TREND_TP_R", "4.0")),
+        trend_vol_mult=float(_get("TREND_VOL_MULT", "1.0")),
         vol_sma_period=int(_get("VOL_SMA_PERIOD", "20")),
         trend_entry_window=int(_get("TREND_ENTRY_WINDOW_BARS", "3")),
+        swing_lookback=int(_get("SWING_LOOKBACK_BARS", "10")),
+        time_stop_hours=float(_get("TIME_STOP_HOURS", "4.0")),
 
         rsi_period=int(_get("RSI_PERIOD", "14")),
         rsi_oversold=float(_get("RSI_OVERSOLD", "30")),
@@ -154,8 +166,9 @@ def load_config(env_path: str = ".env") -> Config:
         bb_period=int(_get("BB_PERIOD", "20")),
         bb_std=float(_get("BB_STD", "2.0")),
 
-        bt_slippage_bps=float(_get("BT_SLIPPAGE_BPS", "5.0")),
-        bt_fee_bps=float(_get("BT_FEE_BPS", "10.0")),
+        slippage_bps=float(_get("SLIPPAGE_BPS", "5.0")),
+        fee_bps_crypto=float(_get("FEE_BPS_CRYPTO", "25.0")),
+        fee_bps_stock=float(_get("FEE_BPS_STOCK", "0.0")),
 
         ai_provider=_get("AI_GATE_PROVIDER", "heuristic"),
         ai_base_url=_get("AI_GATE_BASE_URL", "https://api.openai.com/v1"),

@@ -27,7 +27,9 @@ def test_trend_fires_long_on_bullish_cross_with_trend(cfg):
 
 def test_trend_blocks_cross_on_weak_volume(cfg):
     closes = _vshape()
-    df = make_df(closes).iloc[:140]   # flat volume 100 < 1.2x avg
+    vol = np.full(len(closes), 200.0)
+    vol[139] = 100.0   # cross bar at half its average, below the 1.0x threshold
+    df = make_df(closes, volume=vol).iloc[:140]
     cand = trend_following(df, cfg)
     assert cand.signal == Signal.NONE, cand.reason
     assert "volume" in cand.reason

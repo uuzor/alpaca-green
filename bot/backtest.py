@@ -30,6 +30,7 @@ from .ai_gate import AIGate
 from .alpaca_clients import AlpacaGateway
 from .config import load_config
 from .confirmation import ConfirmationTracker
+from .monitor import time_stop, trail_level
 from .risk import RiskEngine
 from .strategies import STRATEGIES, Signal, _enrich
 
@@ -63,6 +64,8 @@ class SimPosition:
     risk_usd: float
     entry_time: str
     reason: str
+    highest_price: float = 0.0
+    entry_atr: float = 0.0
 
 
 @dataclass
@@ -103,11 +106,12 @@ class Backtester:
 
     # ------------------------------------------------------------------ helpers
     def _slip(self, price: float, buy: bool) -> float:
-        s = self.cfg.bt_slippage_bps / 1e4
+        s = self.cfg.slippage_bps / 1e4
         return price * (1 + s) if buy else price * (1 - s)
 
     def _fee(self, notional: float) -> float:
-        return notional * self.cfg.bt_fee_bps / 1e4
+        bps = self.cfg.fee_bps_crypto if self.cfg.asset_class == "crypto" else self.cfg.fee_bps_stock
+        return notional * bps / 1e4
 
     def _equity(self) -> float:
         eq = self.cash
@@ -129,7 +133,9 @@ class Backtester:
         self.positions[token] = SimPosition(
             token=token, strategy=cand.strategy, side="LONG" if buy else "SHORT",
             qty=qty, entry_price=fill, stop=cand.stop_price, take_profit=cand.take_profit_price,
-            risk_usd=sizing.risk_usd, entry_time=ts.isoformat(), reason=cand.reason)
+            risk_usd=sizing.risk_usd, entry_time=ts.isoformat(), reason=cand.reason,
+            highest_price=fill,
+            entry_atr=float(cand.snapshot.get("atr", 0.0)) if cand.snapshot else 0.0)
 
     def _close(self, token: str, price: float, ts: datetime, reason: str, market: bool):
         p = self.positions.pop(token)
@@ -178,12 +184,20 @@ class Backtester:
                 pos = self.positions.get(sym)
                 if pos is not None:
                     lo, hi = float(bar["low"]), float(bar["high"])
-                    if pos.side == "LONG":
+                    pos.highest_price = max(pos.highest_price, hi)
+                    # time stop: give up trades aging past the limit (same as live)
+                    opened = datetime.fromisoformat(pos.entry_time)
+                    if time_stop(opened, ts, cfg.time_stop_hours):
+                        self._close(sym, float(bar["close"]), ts, "time_stop", market=True)
+                        pos = None
+                    if pos is not None and pos.side == "LONG":
+                        pos.stop = trail_level(pos.entry_price, pos.stop,
+                                               pos.highest_price, pos.entry_atr or None)
                         if lo <= pos.stop:
                             self._close(sym, pos.stop, ts, "stop_loss", market=True)
                         elif hi >= pos.take_profit:
                             self._close(sym, pos.take_profit, ts, "take_profit", market=False)
-                    else:
+                    elif pos is not None:
                         if hi >= pos.stop:
                             self._close(sym, pos.stop, ts, "stop_loss", market=True)
                         elif lo <= pos.take_profit:
@@ -299,7 +313,8 @@ def write_artifacts(outdir: str, cfg, bt: Backtester, metrics: dict,
                     "adx_max": cfg.mr_adx_max, "slope_max": cfg.mr_slope_max,
                     "stop_atr": cfg.mr_stop_atr_mult, "tp_r": cfg.mr_tp_r,
                     "bb_period": cfg.bb_period, "bb_std": cfg.bb_std},
-        "fill_model": {"slippage_bps": cfg.bt_slippage_bps, "fee_bps": cfg.bt_fee_bps,
+        "fill_model": {"slippage_bps": cfg.slippage_bps,
+                       "fee_bps": cfg.fee_bps_crypto if cfg.asset_class == "crypto" else cfg.fee_bps_stock,
                        "entry": "next bar open", "stop": "stop price minus slippage",
                        "take_profit": "limit at TP", "both_in_bar": "stop fills first (pessimistic)"},
         "ai_gate": "heuristic" if bt.gate else "disabled",
@@ -385,8 +400,9 @@ Request: backtest the bot's dual strategies on {', '.join(symbols)} from {start.
 ## Assumptions
 
 - data: Alpaca market data API, {cfg.bar_timeframe_minutes}-minute bars, {cfg.asset_class}
-- fill model: see config.json (next-open entries, {cfg.bt_slippage_bps} bps slippage,
-  {cfg.bt_fee_bps} bps per-side fee, pessimistic stop-first intrabar rule)
+- fill model: see config.json (next-open entries, {cfg.slippage_bps} bps slippage,
+  {cfg.fee_bps_crypto if cfg.asset_class == 'crypto' else cfg.fee_bps_stock} bps per-side fee,
+  pessimistic stop-first intrabar rule)
 - indicator windows: last {cfg.warmup_bars} bars per evaluation, matching the live bot
 - AI gate: {'heuristic (deterministic, same code as live fallback)' if bt.gate else 'disabled'}
 - no universe review in backtest (universe fixed to the requested symbols)

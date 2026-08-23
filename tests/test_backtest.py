@@ -63,7 +63,7 @@ def test_fees_reduce_pnl(cfg):
     import dataclasses
     df = make_df(_series_with_bounce(), spread=0.001)
     with_fees = Backtester(cfg, {"TEST/USD": df}, 100_000.0).run()
-    free_cfg = dataclasses.replace(cfg, bt_fee_bps=0.0, bt_slippage_bps=0.0)
+    free_cfg = dataclasses.replace(cfg, fee_bps_crypto=0.0, fee_bps_stock=0.0, slippage_bps=0.0)
     without_fees = Backtester(free_cfg, {"TEST/USD": df}, 100_000.0).run()
     assert without_fees["final_equity"] >= with_fees["final_equity"]
 

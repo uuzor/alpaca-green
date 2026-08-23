@@ -70,6 +70,8 @@ class Executor:
             "client_order_id": client_id,
             "opened_at": datetime.now(timezone.utc).isoformat(),
             "stop_managed_by": "exchange" if self.cfg.asset_class == "stock" else "bot",
+            "highest_price": cand.price,
+            "entry_atr": float(cand.snapshot.get("atr", 0.0)) if cand.snapshot else 0.0,
         })
         return order
 

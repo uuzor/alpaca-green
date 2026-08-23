@@ -105,8 +105,14 @@ def trend_following(df: pd.DataFrame, cfg) -> Candidate:
                          f"{cfg.trend_vol_mult}x avg {cb_vol_sma:.0f})", snap)
 
     entry = float(last["close"])
-    stop = entry - cfg.trend_stop_atr_mult * float(last["atr"])
-    tp = entry + cfg.trend_tp_r * (entry - stop)
+    atr_stop = entry - cfg.trend_stop_atr_mult * float(last["atr"])
+    # structure stop: below the recent swing low. On small timeframes ATR stops
+    # are too tight (noise + costs), so take the wider of the two. If structure
+    # is far below entry, a wide TP covers the distance while still R-ratio
+    # respecting the actual (and tight) swing stop for sizing.
+    swing = float(d["low"].tail(cfg.swing_lookback).min())
+    stop = min(atr_stop, swing) if swing < entry else atr_stop
+    tp = entry + cfg.trend_tp_r * (entry - atr_stop)
     return Candidate(name, Signal.LONG, entry, stop, tp,
                      f"EMA{cfg.trend_fast}/{cfg.trend_slow} bullish cross {bars_since_cross} bar(s) ago, "
                      f"ADX {last['adx']:.1f}, cross vol {cb['volume']:.0f}", snap)
@@ -147,7 +153,9 @@ def mean_reversion(df: pd.DataFrame, cfg) -> Candidate:
         if not range_bound:
             return Candidate(name, Signal.NONE, close, None, None,
                              f"oversold ignored, regime not range-bound (ADX regime {adx_regime:.1f}, slope {slope:.4f})", snap)
-        stop = close - cfg.mr_stop_atr_mult * float(last["atr"])
+        atr_stop = close - cfg.mr_stop_atr_mult * float(last["atr"])
+        swing = float(d["low"].tail(cfg.swing_lookback).min())
+        stop = min(atr_stop, swing) if swing < close else atr_stop
         tp = max(float(last["bb_mid"]), close + cfg.mr_tp_r * (close - stop))
         return Candidate(name, Signal.LONG, close, stop, tp,
                          f"RSI {last['rsi']:.1f} < {cfg.rsi_oversold} and close below lower band "

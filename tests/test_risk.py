@@ -22,18 +22,25 @@ def review(cfg, c, **kw):
 
 
 def test_position_size_derived_from_stop_distance(cfg):
-    # 1% of $100k = $1000 budget; $2 stop distance -> 500 units -> $50k notional
+    # 1% of $100k = $1000 budget; $2 stop distance -> 500 units, but the cost
+    # cap (10% of budget = $100 at 60bps round trip) limits notional to $16.7k
     d = review(cfg, cand(price=100.0, stop=98.0))
     assert d.allowed, d.reason
-    assert d.sizing.qty == pytest.approx(500.0)
-    assert d.sizing.risk_usd == pytest.approx(1000.0)
+    assert d.sizing.qty == pytest.approx(166.67, abs=0.01)
+    assert d.sizing.risk_usd == pytest.approx(333.33, abs=0.01)
 
 
-def test_wider_stop_means_smaller_position(cfg):
-    tight = review(cfg, cand(price=100.0, stop=98.0))   # $50k notional, under the cap
+def test_cost_cap_scales_with_stop_width(cfg):
+    # cost cap notional = 10% of budget / 60bps; independent of stop width,
+    # so tighter stops now mean *more* risk deployed, not more notional
+    tight = review(cfg, cand(price=100.0, stop=98.0))
     wide = review(cfg, cand(price=100.0, stop=95.0))
-    assert tight.sizing.qty > wide.sizing.qty
-    assert tight.sizing.risk_usd == pytest.approx(wide.sizing.risk_usd)
+    assert tight.sizing.qty == pytest.approx(wide.sizing.qty)
+    assert tight.sizing.risk_usd < wide.sizing.risk_usd
+    # a very wide stop hits the risk budget before the cost cap
+    very_wide = review(cfg, cand(price=100.0, stop=90.0))
+    assert very_wide.sizing.risk_usd == pytest.approx(1000.0)
+    assert very_wide.sizing.qty == pytest.approx(100.0)
 
 
 def test_daily_circuit_breaker_blocks(cfg):

@@ -77,6 +77,13 @@ class RiskEngine:
             equity * cfg.max_notional_pct / 100.0,
             cash if cash is not None else equity,
         )
+        # ... and keep round-trip trading costs inside a fraction of the risk
+        # budget: cost(notional) = notional * 2 * (slippage + fee) <= budget * cap
+        fee_bps = cfg.fee_bps_crypto if cfg.asset_class == "crypto" else cfg.fee_bps_stock
+        cost_frac = 2.0 * (cfg.slippage_bps + fee_bps) / 1e4
+        if cost_frac > 0:
+            max_notional = min(max_notional,
+                               budget * cfg.max_cost_pct_of_risk / 100.0 / cost_frac)
         if qty * cand.price > max_notional:
             qty = max_notional / cand.price
 
