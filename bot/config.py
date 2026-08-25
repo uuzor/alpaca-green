@@ -81,6 +81,7 @@ class Config:
     channel_tp_r: float
     channel_stop_atr_mult: float
     channel_slope_bars: int     # EMA-slope "leaning" lookback
+    channel_stop_mode: str      # "channel" (below envelope) or "atr" (entry - mult*ATR)
 
     # execution cost model (bps of notional, per side)
     slippage_bps: float
@@ -182,6 +183,7 @@ def load_config(env_path: str = ".env") -> Config:
         channel_tp_r=float(_get("CHANNEL_TP_R", "2.0")),
         channel_stop_atr_mult=float(_get("CHANNEL_STOP_ATR_MULT", "1.0")),
         channel_slope_bars=int(_get("CHANNEL_SLOPE_BARS", "3")),
+        channel_stop_mode=_get("CHANNEL_STOP_MODE", "channel"),
 
         slippage_bps=float(_get("SLIPPAGE_BPS", "5.0")),
         fee_bps_crypto=float(_get("FEE_BPS_CRYPTO", "25.0")),

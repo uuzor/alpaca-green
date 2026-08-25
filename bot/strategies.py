@@ -214,8 +214,11 @@ def channel_boundary(df: pd.DataFrame, cfg) -> Candidate:
             "channel_rng": rng, "slope": slope_now, "atr": float(last["atr"])}
 
     atr_buf = cfg.channel_stop_atr_mult * float(last["atr"])
+    # stop mode: "channel" parks the stop beyond the envelope (wide, few stops,
+    # low R); "atr" keeps it a fixed ATR distance from entry (tight, higher R)
+    atr_stop_mode = cfg.channel_stop_mode == "atr"
     if pos <= cfg.channel_long_threshold and slope_now > 0:
-        stop = lower - atr_buf
+        stop = close - atr_buf if atr_stop_mode else lower - atr_buf
         stop_dist = close - stop
         if stop_dist <= 0:
             return Candidate(name, Signal.NONE, close, None, None, "stop at/above entry", snap)
@@ -225,7 +228,7 @@ def channel_boundary(df: pd.DataFrame, cfg) -> Candidate:
                          f"slope up ({slope_now:+.3f})", snap)
 
     if cfg.enable_shorts and pos >= cfg.channel_short_threshold and slope_now < 0:
-        stop = upper + atr_buf
+        stop = close + atr_buf if atr_stop_mode else upper + atr_buf
         stop_dist = stop - close
         if stop_dist <= 0:
             return Candidate(name, Signal.NONE, close, None, None, "stop at/below entry", snap)
