@@ -42,3 +42,12 @@ OpenAI-compatible LLM) only reviews decisions, never in the hot loop, fails clos
   data_fingerprint.json, summary.json, trades.csv, equity_curve.csv,
   report.md, notes.md — reports must carry the Alpaca hypothetical-performance
   disclosure (see .agents/skills/backtest/SKILL.md).
+- **Channel strategy stop placement dominates results**: with the stop beyond
+  the envelope (`CHANNEL_STOP_MODE=channel`), entries at pos<=0.25 imply
+  ~0.1-0.3R per midpoint exit — negative expectancy after costs on 15-min
+  bars. `CHANNEL_STOP_MODE=atr` (entry - mult*ATR) on 30-min bars cut channel
+  losses ~20x in the 90-day SPY/QQQ/AAPL/MSFT backtest (-3174 -> -161).
+- Options path: `asset_class=option` buys near-the-money 21-45 DTE calls/puts
+  via `AlpacaGateway.pick_contract()`; monitor watches the *underlying* for
+  the channel stop/TP and closes the option (long options are bounded-loss,
+  no bracket). alpaca-py OptionContract has `size`, not `multiplier`.
