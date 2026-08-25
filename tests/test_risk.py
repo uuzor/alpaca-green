@@ -18,29 +18,29 @@ def review(cfg, c, **kw):
         in_cooldown=False, circuit_breaker_tripped=False, day_start_equity=100_000.0,
     )
     defaults.update(kw)
-    return RiskEngine(cfg).review("BTC/USD", c, **defaults)
+    return RiskEngine(cfg).review("SPY", c, **defaults)
 
 
 def test_position_size_derived_from_stop_distance(cfg):
-    # 1% of $100k = $1000 budget; $2 stop distance -> 500 units, but the cost
-    # cap (10% of budget = $100 at 60bps round trip) limits notional to $16.7k
+    # 1% of $100k = $1000 budget; $2 stop distance -> 500 units.
+    # Stocks are commission-free (fee_bps_stock=0) so the cost cap is slippage-only
+    # (10bps round trip); it binds only when notional would exceed 95% of equity.
     d = review(cfg, cand(price=100.0, stop=98.0))
     assert d.allowed, d.reason
-    assert d.sizing.qty == pytest.approx(166.67, abs=0.01)
-    assert d.sizing.risk_usd == pytest.approx(333.33, abs=0.01)
+    assert d.sizing.qty == pytest.approx(500, abs=0.01)
+    assert d.sizing.risk_usd == pytest.approx(1000, abs=0.01)
 
 
 def test_cost_cap_scales_with_stop_width(cfg):
-    # cost cap notional = 10% of budget / 60bps; independent of stop width,
-    # so tighter stops now mean *more* risk deployed, not more notional
+    # stock fee=0 -> cost cap rarely binds; stop width sets both qty and risk
     tight = review(cfg, cand(price=100.0, stop=98.0))
     wide = review(cfg, cand(price=100.0, stop=95.0))
-    assert tight.sizing.qty == pytest.approx(wide.sizing.qty)
-    assert tight.sizing.risk_usd < wide.sizing.risk_usd
-    # a very wide stop hits the risk budget before the cost cap
+    assert tight.sizing.qty > wide.sizing.qty       # tighter stop -> more shares
+    assert tight.sizing.risk_usd == pytest.approx(wide.sizing.risk_usd)  # same $ risk
+    # a very wide stop just widens the distance: $1000 budget / $10 = 100 shares
     very_wide = review(cfg, cand(price=100.0, stop=90.0))
-    assert very_wide.sizing.risk_usd == pytest.approx(1000.0)
     assert very_wide.sizing.qty == pytest.approx(100.0)
+    assert very_wide.sizing.risk_usd == pytest.approx(1000.0)
 
 
 def test_daily_circuit_breaker_blocks(cfg):
@@ -57,21 +57,21 @@ def test_tripped_breaker_blocks_even_after_recovery(cfg):
 
 def test_exposure_cap_shared_across_tokens(cfg):
     # 2.5% of equity already at risk; cap is 3% -> only 0.5% ($500) remains
-    open_trades = {"ETH/USD": {"risk_usd": 2500.0}}
+    open_trades = {"AAPL": {"risk_usd": 2500.0}}
     d = review(cfg, cand(price=100.0, stop=98.0), open_trades=open_trades)
     assert d.allowed, d.reason
     assert d.sizing.risk_usd <= 500.01
 
 
 def test_exposure_cap_full_blocks(cfg):
-    open_trades = {"ETH/USD": {"risk_usd": 3000.0}}
+    open_trades = {"AAPL": {"risk_usd": 3000.0}}
     d = review(cfg, cand(), open_trades=open_trades)
     assert not d.allowed
     assert "exposure cap" in d.reason
 
 
 def test_existing_position_blocks_new_entry(cfg):
-    d = review(cfg, cand(), position_symbols={"BTCUSD"})
+    d = review(cfg, cand(), position_symbols={"SPY"})
     assert not d.allowed
     assert "already holding" in d.reason
 
@@ -87,10 +87,14 @@ def test_shorts_blocked_when_disabled(cfg):
 
 
 def test_min_notional_enforced_on_small_equity(cfg):
-    # $500 equity -> $5 risk budget; stop distance $99 -> qty 0.0505 -> notional $5.05 < $10
-    d = review(cfg, cand(price=100.0, stop=1.0), equity=500.0, day_start_equity=500.0)
+    # stocks round qty down to whole shares: $5 budget / $0.50 stop -> 10 units,
+    # floored to 10 shares = $1000 notional but cash is only $500 -> cap to
+    # 5 shares, notional $500; min_notional is $10, allowed. Use a bigger price:
+    # $1000 stock -> qty $5/$0.50 = 10 -> floor 10 -> notional $10k > cash $500
+    # -> capped to $500/1000 = 0.5 -> floor 0 -> blocked as too small
+    d = review(cfg, cand(price=1000.0, stop=999.50), equity=500.0, day_start_equity=500.0)
     assert not d.allowed
-    assert "minimum" in d.reason
+    assert "too small" in d.reason
 
 
 def test_notional_capped_at_cash(cfg):

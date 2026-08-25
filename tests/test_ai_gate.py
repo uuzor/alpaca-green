@@ -1,11 +1,14 @@
 """Heuristic AI-gate tests: deterministic fallback must approve clean signals
 and reject anomalies. Real code path, no mocks."""
+import dataclasses
+
 from bot.ai_gate import AIGate
 from bot.strategies import Candidate, Signal
 
 
 def make_gate(cfg):
-    return AIGate(cfg)   # .env sets AI_GATE_PROVIDER=heuristic
+    # force heuristic: tests must be deterministic regardless of AI_GATE_PROVIDER
+    return AIGate(dataclasses.replace(cfg, ai_provider="heuristic", ai_api_key=""))
 
 
 def long_cand(strategy="trend", rsi=50.0, atr=2.0):

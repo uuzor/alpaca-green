@@ -26,7 +26,14 @@ def _series_with_bounce():
 
 @pytest.fixture
 def bt_result(cfg):
-    df = make_df(_series_with_bounce(), spread=0.001)
+    import dataclasses
+    # force heuristic gate: tests must be deterministic regardless of
+    # AI_GATE_PROVIDER in .env (a flaky upstream would make tests non-deterministic)
+    cfg = dataclasses.replace(cfg, ai_provider="heuristic", ai_api_key="")
+    # index frequency must match BAR_TIMEFRAME_MINUTES from .env (15), so the
+    # backtester's bars-per-day math and the time-stop align with the config
+    freq = f"{cfg.bar_timeframe_minutes}min"
+    df = make_df(_series_with_bounce(), spread=0.001, freq=freq)
     bt = Backtester(cfg, {"TEST/USD": df}, 100_000.0)
     metrics = bt.run()
     return bt, metrics
@@ -39,8 +46,17 @@ def test_pipeline_produces_confirmed_trade(bt_result):
     assert t.strategy == "meanrev"
     assert t.side == "LONG"
     assert t.exit_reason in ("stop_loss", "take_profit", "end_of_data") or t.exit_reason.startswith("flat:")
-    assert t.fees_usd > 0
     assert metrics["final_equity"] != metrics["initial_equity"]
+
+
+def test_fees_applied_when_nonzero(cfg):
+    import dataclasses
+    cfg = dataclasses.replace(cfg, ai_provider="heuristic", ai_api_key="", fee_bps_stock=25.0)
+    freq = f"{cfg.bar_timeframe_minutes}min"
+    df = make_df(_series_with_bounce(), spread=0.001, freq=freq)
+    bt = Backtester(cfg, {"TEST/USD": df}, 100_000.0)
+    bt.run()
+    assert bt.trades and bt.trades[0].fees_usd > 0
 
 
 def test_equity_curve_covers_all_bars(bt_result):
@@ -61,7 +77,8 @@ def test_metrics_shape(bt_result):
 def test_fees_reduce_pnl(cfg):
     # same series with zero fees must be >= the fee'd result
     import dataclasses
-    df = make_df(_series_with_bounce(), spread=0.001)
+    freq = f"{cfg.bar_timeframe_minutes}min"
+    df = make_df(_series_with_bounce(), spread=0.001, freq=freq)
     with_fees = Backtester(cfg, {"TEST/USD": df}, 100_000.0).run()
     free_cfg = dataclasses.replace(cfg, fee_bps_crypto=0.0, fee_bps_stock=0.0, slippage_bps=0.0)
     without_fees = Backtester(free_cfg, {"TEST/USD": df}, 100_000.0).run()

@@ -107,12 +107,16 @@ def trend_following(df: pd.DataFrame, cfg) -> Candidate:
     entry = float(last["close"])
     atr_stop = entry - cfg.trend_stop_atr_mult * float(last["atr"])
     # structure stop: below the recent swing low. On small timeframes ATR stops
-    # are too tight (noise + costs), so take the wider of the two. If structure
-    # is far below entry, a wide TP covers the distance while still R-ratio
-    # respecting the actual (and tight) swing stop for sizing.
+    # are too tight (noise + costs), so take the wider of the two.
     swing = float(d["low"].tail(cfg.swing_lookback).min())
     stop = min(atr_stop, swing) if swing < entry else atr_stop
-    tp = entry + cfg.trend_tp_r * (entry - atr_stop)
+    # TP must be computed from the SAME stop used for risk sizing (risk.py
+    # divides the budget by |entry - stop|). Using atr_stop here while sizing
+    # on the wider swing stop made realized R collapse from 4R to ~1R.
+    stop_dist = entry - stop
+    if stop_dist <= 0:
+        return Candidate(name, Signal.NONE, entry, None, None, "invalid stop", snap)
+    tp = entry + cfg.trend_tp_r * stop_dist
     return Candidate(name, Signal.LONG, entry, stop, tp,
                      f"EMA{cfg.trend_fast}/{cfg.trend_slow} bullish cross {bars_since_cross} bar(s) ago, "
                      f"ADX {last['adx']:.1f}, cross vol {cb['volume']:.0f}", snap)
@@ -170,4 +174,76 @@ def mean_reversion(df: pd.DataFrame, cfg) -> Candidate:
     return Candidate(name, Signal.NONE, close, None, None, "rsi neutral / inside bands", snap)
 
 
-STRATEGIES = {"trend": trend_following, "meanrev": mean_reversion}
+def channel_boundary(df: pd.DataFrame, cfg) -> Candidate:
+    """Time-bounded upper/lower envelope strategy (your idea).
+
+    Track a Donchian-style channel over the last CHANNEL_LOOKBACK_BARS bars.
+    position-in-channel p = (close - lower) / (upper - lower) ∈ [0,1]; 0 = at
+    the lower boundary, 1 = at the upper. Direction is the short EMA slope
+    (last vs CHANNEL_SLOPE_BARS ago). LONG when close to the lower boundary
+    and slope is up; FLAT when p crosses CHANNEL_EXIT_THRESHOLD. Stop = lower
+    boundary minus an ATR buffer; TP = stop + CHANNEL_TP_R * stop distance.
+
+    Designed for options: the bounded stop (a hard structural floor/ceiling)
+    maps cleanly to a long call's/put's premium-at-risk.
+    """
+    name = "channel"
+    d = _enrich(df, cfg)
+    need = cfg.channel_lookback + 2
+    if len(d) < need:
+        return Candidate(name, Signal.NONE, float(df["close"].iloc[-1]), None, None, "warming up")
+
+    last, prev = d.iloc[-1], d.iloc[-2]
+    if pd.isna(last["atr"]) or pd.isna(last["ema_fast"]):
+        return Candidate(name, Signal.NONE, float(last["close"]), None, None, "indicators not ready")
+
+    lb = cfg.channel_lookback
+    upper = float(d["high"].tail(lb).max())
+    lower = float(d["low"].tail(lb).min())
+    rng = upper - lower
+    if rng <= 0:
+        return Candidate(name, Signal.NONE, float(last["close"]), None, None, "degenerate channel")
+    close = float(last["close"])
+    pos = (close - lower) / rng
+
+    lookback = min(cfg.channel_slope_bars, len(d) - 1)
+    slope_now = float(last["ema_fast"]) - float(d["ema_fast"].iloc[-1 - lookback])
+    slope_prev = float(prev["ema_fast"]) - float(d["ema_fast"].iloc[-2 - lookback])
+
+    snap = {"channel_upper": upper, "channel_lower": lower, "channel_pos": round(pos, 4),
+            "channel_rng": rng, "slope": slope_now, "atr": float(last["atr"])}
+
+    atr_buf = cfg.channel_stop_atr_mult * float(last["atr"])
+    if pos <= cfg.channel_long_threshold and slope_now > 0:
+        stop = lower - atr_buf
+        stop_dist = close - stop
+        if stop_dist <= 0:
+            return Candidate(name, Signal.NONE, close, None, None, "stop at/above entry", snap)
+        tp = close + cfg.channel_tp_r * stop_dist
+        return Candidate(name, Signal.LONG, close, stop, tp,
+                         f"lower boundary bounce (pos {pos:.2f} <= {cfg.channel_long_threshold}), "
+                         f"slope up ({slope_now:+.3f})", snap)
+
+    if cfg.enable_shorts and pos >= cfg.channel_short_threshold and slope_now < 0:
+        stop = upper + atr_buf
+        stop_dist = stop - close
+        if stop_dist <= 0:
+            return Candidate(name, Signal.NONE, close, None, None, "stop at/below entry", snap)
+        tp = close - cfg.channel_tp_r * stop_dist
+        return Candidate(name, Signal.SHORT, close, stop, tp,
+                         f"upper boundary rejection (pos {pos:.2f} >= {cfg.channel_short_threshold}), "
+                         f"slope down ({slope_now:+.3f})", snap)
+
+    # exits: take profits once the position-in-channel reaches the upper half
+    # (the strategy's mean-reversion edge is spent); the TP itself is a safety
+    # net for strong moves
+    prev_pos = (float(prev["close"]) - lower) / rng
+    if pos >= cfg.channel_exit_threshold and prev_pos < cfg.channel_exit_threshold:
+        return Candidate(name, Signal.FLAT, close, None, None,
+                         f"reached channel upper half ({prev_pos:.2f} -> {pos:.2f})", snap)
+
+    return Candidate(name, Signal.NONE, close, None, None,
+                     f"pos {pos:.2f}, slope {slope_now:+.3f}", snap)
+
+
+STRATEGIES = {"trend": trend_following, "meanrev": mean_reversion, "channel": channel_boundary}

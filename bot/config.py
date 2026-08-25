@@ -73,6 +73,15 @@ class Config:
     bb_period: int
     bb_std: float
 
+    # channel (time-bounded upper/lower boundary) strategy — options-targeted
+    channel_lookback: int       # bars for the Donchian envelope
+    channel_long_threshold: float   # position-in-channel (0..1) for a LONG entry
+    channel_short_threshold: float  # position-in-channel for a SHORT entry
+    channel_exit_threshold: float   # FLAT when position crosses this
+    channel_tp_r: float
+    channel_stop_atr_mult: float
+    channel_slope_bars: int     # EMA-slope "leaning" lookback
+
     # execution cost model (bps of notional, per side)
     slippage_bps: float
     fee_bps_crypto: float       # Alpaca crypto commission ~25bps
@@ -165,6 +174,14 @@ def load_config(env_path: str = ".env") -> Config:
         mr_regime_lag=int(_get("MR_REGIME_LAG_BARS", "3")),
         bb_period=int(_get("BB_PERIOD", "20")),
         bb_std=float(_get("BB_STD", "2.0")),
+
+        channel_lookback=int(_get("CHANNEL_LOOKBACK_BARS", "20")),
+        channel_long_threshold=float(_get("CHANNEL_LONG_THRESHOLD", "0.25")),
+        channel_short_threshold=float(_get("CHANNEL_SHORT_THRESHOLD", "0.75")),
+        channel_exit_threshold=float(_get("CHANNEL_EXIT_THRESHOLD", "0.5")),
+        channel_tp_r=float(_get("CHANNEL_TP_R", "2.0")),
+        channel_stop_atr_mult=float(_get("CHANNEL_STOP_ATR_MULT", "1.0")),
+        channel_slope_bars=int(_get("CHANNEL_SLOPE_BARS", "3")),
 
         slippage_bps=float(_get("SLIPPAGE_BPS", "5.0")),
         fee_bps_crypto=float(_get("FEE_BPS_CRYPTO", "25.0")),

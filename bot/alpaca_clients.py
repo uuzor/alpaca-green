@@ -9,15 +9,15 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
 import pandas as pd
-from alpaca.data.historical import CryptoHistoricalDataClient, StockHistoricalDataClient
+from alpaca.data.historical import CryptoHistoricalDataClient, OptionHistoricalDataClient, StockHistoricalDataClient
 from alpaca.data.requests import (
     CryptoBarsRequest, CryptoLatestTradeRequest,
-    StockBarsRequest, StockLatestTradeRequest,
+    OptionChainRequest, StockBarsRequest, StockLatestTradeRequest,
 )
 from alpaca.data.timeframe import TimeFrame, TimeFrameUnit
 from alpaca.trading.client import TradingClient
-from alpaca.trading.enums import AssetClass, AssetStatus, OrderSide, TimeInForce
-from alpaca.trading.requests import GetAssetsRequest, GetOrdersRequest
+from alpaca.trading.enums import AssetClass, AssetStatus, ContractType, OrderSide, TimeInForce
+from alpaca.trading.requests import GetAssetsRequest, GetOptionContractsRequest, GetOrdersRequest
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +52,12 @@ class AlpacaGateway:
         if cfg.asset_class == "crypto":
             self.data = CryptoHistoricalDataClient(cfg.api_key, cfg.api_secret)
         else:
+            self.data = StockHistoricalDataClient(cfg.api_key, cfg.api_secret)
+        # options chain is its own client; only built when needed
+        self.options: OptionHistoricalDataClient | None = None
+        if cfg.asset_class == "option":
+            self.options = OptionHistoricalDataClient(cfg.api_key, cfg.api_secret)
+            # options signals are driven by underlying bars
             self.data = StockHistoricalDataClient(cfg.api_key, cfg.api_secret)
 
     # --- account / positions ----------------------------------------------------
@@ -140,6 +146,46 @@ class AlpacaGateway:
             if c in tradable or c.replace("/", "") in {s.replace("/", "") for s in tradable}:
                 out.add(c)
         return out
+
+    # --- options (used when asset_class == "option") ---------------------------------
+    def pick_contract(self, underlying: str, side: str, price: float,
+                      min_dte_days: int = 21, max_dte_days: int = 45) -> dict | None:
+        """Choose a single option contract for a directional signal.
+
+        side is "call" or "put". Picks the contract with strike nearest to
+        price * (1 + side_delta) where side_delta = +1% for calls, -1% for puts
+        (near-the-money, slight ITM lean for a higher delta and better
+        premium-recovery on the channel's modest targets), within the DTE
+        window. Returns the contract dict or None if no tradable contract.
+        """
+        if self.options is None:
+            raise RuntimeError("options data client not initialized")
+        from alpaca.trading.enums import AssetStatus
+        from alpaca.trading.requests import GetOptionContractsRequest
+        ctype = ContractType.CALL if side == "call" else ContractType.PUT
+        # near-the-money, slight ITM lean
+        target_strike = price * (1.0 + 0.01 if ctype == ContractType.CALL else 1.0 - 0.01)
+        req = GetOptionContractsRequest(
+            underlying_symbols=[underlying],
+            status=AssetStatus.ACTIVE,
+            expiration_date_gte=(datetime.now(timezone.utc) + timedelta(days=min_dte_days)).date(),
+            expiration_date_lte=(datetime.now(timezone.utc) + timedelta(days=max_dte_days)).date(),
+            strike_price_gte=str(round(target_strike * 0.9, 2)),
+            strike_price_lte=str(round(target_strike * 1.1, 2)),
+            type=ctype,
+        )
+        resp = with_retry(lambda: self.trading.get_option_contracts(req), what="get_option_contracts")
+        contracts = list(resp.option_contracts)
+        if not contracts:
+            return None
+        # choose the strike nearest the target
+        best = min(contracts, key=lambda c: abs(float(c.strike_price) - target_strike))
+        return {
+            "symbol": best.symbol, "underlying": underlying, "type": ctype.value,
+            "strike": float(best.strike_price), "expiration_date": str(best.expiration_date),
+            "size": best.size, "open_interest": best.open_interest,
+            "close_price": best.close_price,
+        }
 
     # --- order flow (used by execution.py) -------------------------------------------
     def submit_order(self, req):
