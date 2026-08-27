@@ -48,30 +48,14 @@ class Config:
     min_notional_usd: float
     enable_shorts: bool
 
-    # trend strategy
+    # momentum strategy (EMA cross + ATR stop)
     trend_fast: int
     trend_slow: int
-    adx_period: int
-    adx_trend_min: float
+    adx_period: int             # used as the ATR period
     trend_stop_atr_mult: float
     trend_tp_r: float
-    trend_vol_mult: float       # entry needs volume >= mult * vol SMA
-    vol_sma_period: int
     trend_entry_window: int     # bars after a cross during which entry stays valid
-    swing_lookback: int         # stop anchored to min/max of the last N bars
     time_stop_hours: float      # exit if not at TP before this, as R decays
-
-    # mean-reversion strategy
-    rsi_period: int
-    rsi_oversold: float
-    rsi_overbought: float
-    mr_adx_max: float
-    mr_slope_max: float
-    mr_stop_atr_mult: float
-    mr_tp_r: float
-    mr_regime_lag: int          # evaluate range-bound regime on ADX from this many bars ago
-    bb_period: int
-    bb_std: float
 
     # execution cost model (bps of notional, per side)
     slippage_bps: float
@@ -143,28 +127,13 @@ def load_config(env_path: str = ".env") -> Config:
         min_notional_usd=float(_get("MIN_NOTIONAL_USD", "10")),
         enable_shorts=_get("ENABLE_SHORTS", "false").lower() == "true",
 
-        trend_fast=int(_get("TREND_FAST_MA", "10")),
-        trend_slow=int(_get("TREND_SLOW_MA", "50")),
+        trend_fast=int(_get("TREND_FAST_MA", "20")),
+        trend_slow=int(_get("TREND_SLOW_MA", "100")),
         adx_period=int(_get("ADX_PERIOD", "14")),
-        adx_trend_min=float(_get("ADX_TREND_MIN", "25")),
         trend_stop_atr_mult=float(_get("TREND_STOP_ATR_MULT", "1.5")),
-        trend_tp_r=float(_get("TREND_TP_R", "4.0")),
-        trend_vol_mult=float(_get("TREND_VOL_MULT", "1.0")),
-        vol_sma_period=int(_get("VOL_SMA_PERIOD", "20")),
+        trend_tp_r=float(_get("TREND_TP_R", "2.0")),
         trend_entry_window=int(_get("TREND_ENTRY_WINDOW_BARS", "3")),
-        swing_lookback=int(_get("SWING_LOOKBACK_BARS", "10")),
-        time_stop_hours=float(_get("TIME_STOP_HOURS", "4.0")),
-
-        rsi_period=int(_get("RSI_PERIOD", "14")),
-        rsi_oversold=float(_get("RSI_OVERSOLD", "30")),
-        rsi_overbought=float(_get("RSI_OVERBOUGHT", "70")),
-        mr_adx_max=float(_get("MR_ADX_MAX", "20")),
-        mr_slope_max=float(_get("MR_SLOPE_MAX", "0.001")),
-        mr_stop_atr_mult=float(_get("MR_STOP_ATR_MULT", "1.0")),
-        mr_tp_r=float(_get("MR_TP_R", "1.5")),
-        mr_regime_lag=int(_get("MR_REGIME_LAG_BARS", "3")),
-        bb_period=int(_get("BB_PERIOD", "20")),
-        bb_std=float(_get("BB_STD", "2.0")),
+        time_stop_hours=float(_get("TIME_STOP_HOURS", "12.0")),
 
         slippage_bps=float(_get("SLIPPAGE_BPS", "5.0")),
         fee_bps_crypto=float(_get("FEE_BPS_CRYPTO", "25.0")),

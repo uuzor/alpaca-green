@@ -46,6 +46,25 @@ class Executor:
                 stop_loss=StopLossRequest(stop_price=_fmt(cand.stop_price)),
                 client_order_id=client_id,
             )
+        elif self.cfg.asset_class == "option":
+            # The channel strategy's stop/TP are *underlying* price levels; a
+            # long option is itself a bounded-loss position (max loss = premium),
+            # so we don't bracket it — the position clock exits on the
+            # underlying's channel levels via the monitor.
+            side_str = "call" if cand.signal == Signal.LONG else "put"
+            contract = self.gw.pick_contract(token, side_str, cand.price)
+            if contract is None:
+                raise RuntimeError(f"no tradable {side_str} contract for {token}")
+            # contract qty = budget / (premium * 100); the monitor will cap at
+            # what the account can actually buy. qty in Sizing is contract count.
+            qty = max(1, int(sizing.qty))
+            req = MarketOrderRequest(
+                symbol=contract["symbol"], qty=qty, side=OrderSide.BUY,
+                time_in_force=TimeInForce.DAY, client_order_id=client_id,
+            )
+            log.info("OPTION PICK %s %s strike=%.2f exp=%s premium~$%.2f/contract",
+                     token, contract["symbol"], contract["strike"],
+                     contract["expiration_date"], float(contract["close_price"] or 0))
         else:
             req = MarketOrderRequest(
                 symbol=token, notional=_fmt(sizing.notional_usd), side=side,
@@ -70,6 +89,7 @@ class Executor:
             "client_order_id": client_id,
             "opened_at": datetime.now(timezone.utc).isoformat(),
             "stop_managed_by": "exchange" if self.cfg.asset_class == "stock" else "bot",
+            "underlying": token if self.cfg.asset_class == "option" else None,
             "highest_price": cand.price,
             "entry_atr": float(cand.snapshot.get("atr", 0.0)) if cand.snapshot else 0.0,
         })

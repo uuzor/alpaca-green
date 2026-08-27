@@ -1,16 +1,19 @@
 """Heuristic AI-gate tests: deterministic fallback must approve clean signals
 and reject anomalies. Real code path, no mocks."""
+import dataclasses
+
 from bot.ai_gate import AIGate
 from bot.strategies import Candidate, Signal
 
 
 def make_gate(cfg):
-    return AIGate(cfg)   # .env sets AI_GATE_PROVIDER=heuristic
+    # force heuristic: tests must be deterministic regardless of AI_GATE_PROVIDER
+    return AIGate(dataclasses.replace(cfg, ai_provider="heuristic", ai_api_key=""))
 
 
-def long_cand(strategy="trend", rsi=50.0, atr=2.0):
+def long_cand(strategy="momentum", atr=2.0):
     return Candidate(strategy, Signal.LONG, 100.0, 97.0, 106.0, "test",
-                     {"atr": atr, "rsi": rsi})
+                     {"atr": atr})
 
 
 def bars_tail(open_=99.5, high=101.0, low=99.0, close=100.5):
@@ -35,11 +38,6 @@ def test_anomaly_spike_rejected(cfg):
 def test_falling_knife_rejected(cfg):
     # body -4 < -1.5x ATR(2)
     d = make_gate(cfg).validate_trade("BTC/USD", long_cand(), bars_tail(open_=102.0, close=98.0), RISK)
-    assert not d.approved
-
-
-def test_extreme_oversold_meanrev_rejected(cfg):
-    d = make_gate(cfg).validate_trade("BTC/USD", long_cand(strategy="meanrev", rsi=12.0), bars_tail(), RISK)
     assert not d.approved
 
 

@@ -306,13 +306,9 @@ def write_artifacts(outdir: str, cfg, bt: Backtester, metrics: dict,
         "risk_per_trade_pct": cfg.risk_per_trade_pct, "max_total_risk_pct": cfg.max_total_risk_pct,
         "max_notional_pct": cfg.max_notional_pct, "daily_loss_circuit_pct": cfg.daily_loss_circuit_pct,
         "signal_cooldown_minutes": cfg.signal_cooldown_minutes,
-        "trend": {"fast": cfg.trend_fast, "slow": cfg.trend_slow, "adx_min": cfg.adx_trend_min,
-                  "stop_atr": cfg.trend_stop_atr_mult, "tp_r": cfg.trend_tp_r,
-                  "vol_mult": cfg.trend_vol_mult, "vol_sma": cfg.vol_sma_period},
-        "meanrev": {"rsi_period": cfg.rsi_period, "oversold": cfg.rsi_oversold,
-                    "adx_max": cfg.mr_adx_max, "slope_max": cfg.mr_slope_max,
-                    "stop_atr": cfg.mr_stop_atr_mult, "tp_r": cfg.mr_tp_r,
-                    "bb_period": cfg.bb_period, "bb_std": cfg.bb_std},
+        "momentum": {"fast": cfg.trend_fast, "slow": cfg.trend_slow,
+                     "stop_atr": cfg.trend_stop_atr_mult, "tp_r": cfg.trend_tp_r,
+                     "entry_window": cfg.trend_entry_window},
         "fill_model": {"slippage_bps": cfg.slippage_bps,
                        "fee_bps": cfg.fee_bps_crypto if cfg.asset_class == "crypto" else cfg.fee_bps_stock,
                        "entry": "next bar open", "stop": "stop price minus slippage",
@@ -386,12 +382,9 @@ Request: backtest the bot's dual strategies on {', '.join(symbols)} from {start.
 
 ## Strategy interpretation (deterministic rules)
 
-- trend: LONG on EMA{cfg.trend_fast}/EMA{cfg.trend_slow} bullish cross with ADX > {cfg.adx_trend_min}
-  and rising, and volume >= {cfg.trend_vol_mult}x its {cfg.vol_sma_period}-bar SMA. Stop = entry -
-  {cfg.trend_stop_atr_mult}*ATR, TP = {cfg.trend_tp_r}R. FLAT on bearish cross.
-- meanrev: LONG when RSI({cfg.rsi_period}) < {cfg.rsi_oversold} AND close < lower Bollinger
-  band ({cfg.bb_period}, {cfg.bb_std} sigma) AND range-bound (ADX < {cfg.mr_adx_max}, flat slow MA).
-  Stop = entry - {cfg.mr_stop_atr_mult}*ATR, TP = max(mid band, {cfg.mr_tp_r}R). FLAT at the mid band.
+- momentum: LONG on EMA{cfg.trend_fast}/EMA{cfg.trend_slow} bullish cross (entry window
+  {cfg.trend_entry_window} bars). Stop = {cfg.trend_stop_atr_mult}*ATR, TP = {cfg.trend_tp_r}R.
+  FLAT when ema_fast falls back below ema_slow. Bearish cross buys puts (SHORT) when shorts enabled.
 - every entry must confirm on {cfg.confirm_bars} consecutive bars.
 - risk: {cfg.risk_per_trade_pct}% of equity per trade from stop distance, total open risk
   <= {cfg.max_total_risk_pct}%, notional <= min({cfg.max_notional_pct}% equity, cash),

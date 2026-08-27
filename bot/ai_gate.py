@@ -117,8 +117,6 @@ class AIGate:
             body = (last_bar.get("close", 0) or 0) - (last_bar.get("open", 0) or 0)
             if body < -1.5 * atr:
                 return GateDecision(False, "rejected: last bar fell > 1.5x ATR — falling knife", "heuristic")
-        if cand.strategy == "meanrev" and cand.signal == Signal.LONG and cand.snapshot.get("rsi", 100) < 15:
-            return GateDecision(False, f"rejected: RSI {cand.snapshot['rsi']:.1f} < 15 — possible crash, not a bounce", "heuristic")
         if risk_ctx.get("daily_dd_pct", 0) > 0.8 * risk_ctx.get("circuit_pct", 3):
             return GateDecision(False, "rejected: daily drawdown within 20% of circuit breaker — stand down", "heuristic")
         return GateDecision(True, "approved: signal consistent with indicator context, no anomaly detected", "heuristic")

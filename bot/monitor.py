@@ -41,10 +41,46 @@ def position_cycle(cfg, gateway, state, executor) -> None:
             log.info("position %s no longer open — dropping trade record", token)
             state.drop_trade(token)
 
-    crypto_open = [t for t, m in trades.items()
+    bot_managed = [t for t, m in trades.items()
                    if m.get("stop_managed_by") == "bot" and t.replace("/", "") in by_symbol]
-    if not crypto_open:
+    if not bot_managed:
         return  # exchange brackets are babysitting the rest
+
+    # options positions: monitor the *underlying* for stop/TP, close the option
+    options_open = [t for t in bot_managed if trades[t].get("underlying")]
+    crypto_open = [t for t in bot_managed if not trades[t].get("underlying")]
+
+    if options_open:
+        # underlying prices drive the channel's stop/TP
+        underlyings = {trades[t]["underlying"] for t in options_open}
+        prices = gateway.latest_prices(list(underlyings))
+        for token in options_open:
+            meta = trades[token]
+            underlying = meta["underlying"]
+            price = prices.get(underlying)
+            if price is None:
+                continue
+            side = meta.get("side", "LONG")
+            stop = float(meta["stop"])
+            tp = float(meta["take_profit"])
+            opened = meta.get("opened_at")
+            opened_dt = datetime.fromisoformat(opened) if opened else None
+            if opened_dt and time_stop(opened_dt, datetime.now(timezone.utc), cfg.time_stop_hours):
+                executor.close_position(token, f"time stop after {cfg.time_stop_hours}h")
+                continue
+            if side == "LONG":
+                if price <= stop:
+                    executor.close_position(token, f"underlying stop: {price:.6g} <= {stop:.6g}")
+                elif price >= tp:
+                    executor.close_position(token, f"underlying TP: {price:.6g} >= {tp:.6g}")
+            else:
+                if price >= stop:
+                    executor.close_position(token, f"underlying stop: {price:.6g} >= {stop:.6g}")
+                elif price <= tp:
+                    executor.close_position(token, f"underlying TP: {price:.6g} <= {tp:.6g}")
+
+    if not crypto_open:
+        return
 
     prices = gateway.latest_prices(crypto_open)
     for token in crypto_open:
