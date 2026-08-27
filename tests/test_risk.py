@@ -87,12 +87,16 @@ def test_shorts_blocked_when_disabled(cfg):
 
 
 def test_min_notional_enforced_on_small_equity(cfg):
+    import dataclasses
+    # pin stock: whole-share flooring is the behaviour under test (independent
+    # of whatever ASSET_CLASS the local .env happens to hold)
+    stock_cfg = dataclasses.replace(cfg, asset_class="stock")
     # stocks round qty down to whole shares: $5 budget / $0.50 stop -> 10 units,
     # floored to 10 shares = $1000 notional but cash is only $500 -> cap to
     # 5 shares, notional $500; min_notional is $10, allowed. Use a bigger price:
     # $1000 stock -> qty $5/$0.50 = 10 -> floor 10 -> notional $10k > cash $500
     # -> capped to $500/1000 = 0.5 -> floor 0 -> blocked as too small
-    d = review(cfg, cand(price=1000.0, stop=999.50), equity=500.0, day_start_equity=500.0)
+    d = review(stock_cfg, cand(price=1000.0, stop=999.50), equity=500.0, day_start_equity=500.0)
     assert not d.allowed
     assert "too small" in d.reason
 

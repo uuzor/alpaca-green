@@ -19,7 +19,7 @@ class UniverseManager:
 
     def min_bars(self) -> int:
         """Bars needed for both strategies' indicators to be meaningful."""
-        return max(self.cfg.trend_slow + 2, 3 * self.cfg.adx_period + self.cfg.rsi_period)
+        return max(self.cfg.trend_slow + 2, 3 * self.cfg.adx_period)
 
     def ready(self, df: pd.DataFrame | None) -> bool:
         """A token is tradable once it has enough bars for the slowest indicator."""
